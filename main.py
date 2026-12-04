@@ -1,60 +1,47 @@
 import re
-import pygame
-import sys
+import subprocess
+from flask import Flask, request, jsonify
 
-# --- Vulnerable Input: Paddle speed from command-line ---
-try:
-    user_input = sys.argv[1]
-    if re.match(r'^\d+$', user_input):
-        paddle_speed = int(user_input)  # Validated input
-    else:
-        raise ValueError("Invalid input: Only positive integers are allowed.")
-except (IndexError, ValueError):
-    paddle_speed = 5  # Fallback default
+app = Flask(__name__)
 
-# --- Pygame Setup ---
-pygame.init()
-width, height = 800, 600
-screen = pygame.display.set_mode((width, height))
-pygame.display.set_caption("Vulnerable Ping Pong")
+SAFE_COMMANDS = {
+    "date": ["date"],
+    "uptime": ["uptime"],
+    "whoami": ["whoami"],
+}
 
-# Game Elements
-ball = pygame.Rect(width // 2, height // 2, 15, 15)
-ball_speed = [4, 4]
-paddle = pygame.Rect(width - 20, height // 2 - 60, 10, 120)
+SAFE_ARG_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 
-# Main Game Loop
-running = True
-clock = pygame.time.Clock()
 
-while running:
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
+def run_safe_command(command_name: str, user_arg: str | None = None) -> str:
+    if command_name not in SAFE_COMMANDS:
+        raise ValueError("Unsupported command")
 
-    # Paddle Movement
-    keys = pygame.key.get_pressed()
-    if keys[pygame.K_UP] and paddle.top > 0:
-        paddle.y -= paddle_speed
-    if keys[pygame.K_DOWN] and paddle.bottom < height:
-        paddle.y += paddle_speed
+    cmd = list(SAFE_COMMANDS[command_name])
 
-    # Ball Movement
-    ball.x += ball_speed[0]
-    ball.y += ball_speed[1]
+    if user_arg:
+        if not SAFE_ARG_PATTERN.fullmatch(user_arg):
+            raise ValueError("Invalid argument")
+        cmd.append(user_arg)
 
-    if ball.top <= 0 or ball.bottom >= height:
-        ball_speed[1] *= -1
-    if ball.left <= 0 or ball.right >= width:
-        ball_speed[0] *= -1
-    if ball.colliderect(paddle):
-        ball_speed[0] *= -1
+    completed = subprocess.run(cmd, capture_output=True, text=True, check=True, shell=False)
+    return completed.stdout.strip()
 
-    # Drawing
-    screen.fill((0, 0, 0))
-    pygame.draw.ellipse(screen, (255, 255, 255), ball)
-    pygame.draw.rect(screen, (255, 255, 255), paddle)
-    pygame.display.flip()
-    clock.tick(60)
 
-pygame.quit()
+@app.route("/run", methods=["POST"])
+def run_command():
+    data = request.get_json(silent=True) or {}
+    command_name = data.get("command", "")
+    user_arg = data.get("arg")
+
+    try:
+        output = run_safe_command(command_name, user_arg)
+        return jsonify({"status": "ok", "output": output})
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except subprocess.CalledProcessError:
+        return jsonify({"status": "error", "message": "Command execution failed"}), 500
+
+
+if __name__ == "__main__":
+    app.run(debug=False)

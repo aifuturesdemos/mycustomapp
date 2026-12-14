@@ -1,60 +1,38 @@
-import re
-import pygame
+import shlex
+import subprocess
 import sys
 
-# --- Vulnerable Input: Paddle speed from command-line ---
-try:
-    user_input = sys.argv[1]
-    if re.match(r'^\d+$', user_input):
-        paddle_speed = int(user_input)  # Validated input
-    else:
-        raise ValueError("Invalid input: Only positive integers are allowed.")
-except (IndexError, ValueError):
-    paddle_speed = 5  # Fallback default
 
-# --- Pygame Setup ---
-pygame.init()
-width, height = 800, 600
-screen = pygame.display.set_mode((width, height))
-pygame.display.set_caption("Vulnerable Ping Pong")
+ALLOWED_COMMANDS = {"echo", "date", "whoami"}
 
-# Game Elements
-ball = pygame.Rect(width // 2, height // 2, 15, 15)
-ball_speed = [4, 4]
-paddle = pygame.Rect(width - 20, height // 2 - 60, 10, 120)
 
-# Main Game Loop
-running = True
-clock = pygame.time.Clock()
+def run_safe_command(command_name: str, argument: str = "") -> str:
+    if command_name not in ALLOWED_COMMANDS:
+        raise ValueError("Command not allowed")
 
-while running:
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
+    cmd = [command_name]
+    if argument:
+        cmd.append(argument)
 
-    # Paddle Movement
-    keys = pygame.key.get_pressed()
-    if keys[pygame.K_UP] and paddle.top > 0:
-        paddle.y -= paddle_speed
-    if keys[pygame.K_DOWN] and paddle.bottom < height:
-        paddle.y += paddle_speed
+    completed = subprocess.run(cmd, check=True, capture_output=True, text=True, shell=False)
+    return completed.stdout.strip()
 
-    # Ball Movement
-    ball.x += ball_speed[0]
-    ball.y += ball_speed[1]
 
-    if ball.top <= 0 or ball.bottom >= height:
-        ball_speed[1] *= -1
-    if ball.left <= 0 or ball.right >= width:
-        ball_speed[0] *= -1
-    if ball.colliderect(paddle):
-        ball_speed[0] *= -1
+def main() -> None:
+    if len(sys.argv) < 2:
+        print("Usage: python main.py <command> [argument]")
+        sys.exit(1)
 
-    # Drawing
-    screen.fill((0, 0, 0))
-    pygame.draw.ellipse(screen, (255, 255, 255), ball)
-    pygame.draw.rect(screen, (255, 255, 255), paddle)
-    pygame.display.flip()
-    clock.tick(60)
+    command_name = sys.argv[1]
+    argument = sys.argv[2] if len(sys.argv) > 2 else ""
 
-pygame.quit()
+    try:
+        output = run_safe_command(command_name, argument)
+        print(output)
+    except Exception as exc:
+        print(f"Error: {exc}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,60 +1,37 @@
-import re
-import pygame
-import sys
+import ast
+import html
+from flask import Flask, request, jsonify
 
-# --- Vulnerable Input: Paddle speed from command-line ---
-try:
-    user_input = sys.argv[1]
-    if re.match(r'^\d+$', user_input):
-        paddle_speed = int(user_input)  # Validated input
-    else:
-        raise ValueError("Invalid input: Only positive integers are allowed.")
-except (IndexError, ValueError):
-    paddle_speed = 5  # Fallback default
+app = Flask(__name__)
 
-# --- Pygame Setup ---
-pygame.init()
-width, height = 800, 600
-screen = pygame.display.set_mode((width, height))
-pygame.display.set_caption("Vulnerable Ping Pong")
 
-# Game Elements
-ball = pygame.Rect(width // 2, height // 2, 15, 15)
-ball_speed = [4, 4]
-paddle = pygame.Rect(width - 20, height // 2 - 60, 10, 120)
+def safe_parse_user_input(raw_value: str):
+    """Safely parse simple Python literal structures only."""
+    if raw_value is None:
+        raise ValueError("Missing input")
+    if len(raw_value) > 1000:
+        raise ValueError("Input too large")
+    try:
+        return ast.literal_eval(raw_value)
+    except (ValueError, SyntaxError) as exc:
+        raise ValueError("Invalid input format") from exc
 
-# Main Game Loop
-running = True
-clock = pygame.time.Clock()
 
-while running:
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
+@app.route("/parse", methods=["POST"])
+def parse_input():
+    payload = request.get_json(silent=True) or {}
+    raw_value = payload.get("data", "")
+    try:
+        parsed = safe_parse_user_input(raw_value)
+        return jsonify({"parsed": parsed})
+    except ValueError as exc:
+        return jsonify({"error": html.escape(str(exc))}), 400
 
-    # Paddle Movement
-    keys = pygame.key.get_pressed()
-    if keys[pygame.K_UP] and paddle.top > 0:
-        paddle.y -= paddle_speed
-    if keys[pygame.K_DOWN] and paddle.bottom < height:
-        paddle.y += paddle_speed
 
-    # Ball Movement
-    ball.x += ball_speed[0]
-    ball.y += ball_speed[1]
+@app.route("/")
+def index():
+    return jsonify({"status": "ok"})
 
-    if ball.top <= 0 or ball.bottom >= height:
-        ball_speed[1] *= -1
-    if ball.left <= 0 or ball.right >= width:
-        ball_speed[0] *= -1
-    if ball.colliderect(paddle):
-        ball_speed[0] *= -1
 
-    # Drawing
-    screen.fill((0, 0, 0))
-    pygame.draw.ellipse(screen, (255, 255, 255), ball)
-    pygame.draw.rect(screen, (255, 255, 255), paddle)
-    pygame.display.flip()
-    clock.tick(60)
-
-pygame.quit()
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=False)
